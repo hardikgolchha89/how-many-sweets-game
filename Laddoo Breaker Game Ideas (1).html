@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Laddoo Breaker — Bombay Sweet Shop</title>
+<style>
+  :root{ --bg:#7B1426; --ink:#FFE7B8; --gold:#FFD36E; --paper:#2A0A0E; }
+  *{ box-sizing:border-box }
+  html,body{ height:100% }
+  body{ margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,Inter,sans-serif; }
+  .wrap{ padding:16px; display:flex; flex-direction:column; align-items:center; gap:14px }
+  .shell{ position:relative; width:min(100%,900px); aspect-ratio:3/2; border-radius:16px; overflow:hidden; box-shadow:0 10px 32px rgba(0,0,0,.5); border:1px solid rgba(255,211,110,.2); background:#00000010 }
+  canvas{ width:100%; height:100%; display:block }
+  .overlay{ position:absolute; inset:0; display:grid; place-items:center; background:rgba(0,0,0,.32) }
+  .card{ background:rgba(42,10,14,.94); border:1px solid rgba(255,211,110,.25); border-radius:16px; padding:16px; max-width:440px; text-align:center }
+  .btn{ background:var(--gold); color:#1b1200; border:0; padding:10px 16px; border-radius:12px; font-weight:700; cursor:pointer }
+  .muted{ opacity:.8; font-size:12px }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div style="text-align:center">
+      <h1 style="margin:6px 0 0;font-size:32px">Laddoo Breaker</h1>
+      <div>Bombay Sweet Shop • Diwali Challenge</div>
+    </div>
+
+    <div class="shell">
+      <canvas id="game" width="900" height="600"></canvas>
+      <div id="welcome" class="overlay">
+        <div class="card">
+          <h3 style="margin:0 0 8px">Break the Sweets, Win the Treats!</h3>
+          <p style="margin:0 0 12px;opacity:.9">Move the <b>thali</b> with mouse/drag or use ← → keys. Clear as many sweets as you can in <b>15s</b>.</p>
+          <button class="btn" id="start">Start Making Mithai</button>
+          <div class="muted" id="plays" style="margin-top:8px"></div>
+        </div>
+      </div>
+      <div id="end" class="overlay" style="display:none">
+        <div class="card">
+          <h3 style="margin:0 0 8px">You made <span id="finalScore" style="color:var(--gold)">0</span> mithai!</h3>
+          <div style="background:#3B1116;border:1px solid rgba(255,211,110,.25);border-radius:12px;padding:12px">
+            <div class="muted">Reward</div>
+            <div id="rewardLabel" style="font-weight:700;font-size:18px;margin:4px 0">—</div>
+            <div id="coupon" style="font-family:ui-monospace,Menlo,monospace;font-size:18px">—</div>
+            <div style="display:flex;gap:8;justify-content:center;margin-top:10px">
+              <button class="btn" id="copy">Copy Code</button>
+              <a class="btn" id="shop" href="#">Shop Now</a>
+            </div>
+          </div>
+          <div class="muted" style="margin-top:8px">Share your score to unlock an extra play.</div>
+          <button class="btn" id="again" style="margin-top:10px">Play Again</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const GAME_WIDTH=900, GAME_HEIGHT=600, PADDLE_H=16, INIT_PADDLE_W=180, BALL_R=10, ROWS=5, COLS=10, BW=72, BH=28, GAP=6, SECS=15;
+const tiers=[{min:0,max:10,label:'₹100 off',tier:'100'},{min:11,max:20,label:'₹200 off',tier:'200'},{min:21,max:30,label:'₹300 off',tier:'300'},{min:31,max:9999,label:'Hamper draw entry',tier:'MEGA'}];
+const key=()=>`bss-laddoo-plays-${new Date().toISOString().slice(0,10)}`;
+
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+const UI={welcome:document.getElementById('welcome'), end:document.getElementById('end'), start:document.getElementById('start'), again:document.getElementById('again'), plays:document.getElementById('plays'), score:document.getElementById('finalScore'), label:document.getElementById('rewardLabel'), coupon:document.getElementById('coupon'), shop:document.getElementById('shop'), copy:document.getElementById('copy')};
+
+const assets={};
+const svg={
+  laddoo:`<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 256 256'><defs><radialGradient id='g' cx='40%' cy='40%' r='60%'><stop offset='0%' stop-color='#FFD36E'/><stop offset='100%' stop-color='#E3A52F'/></radialGradient></defs><circle cx='128' cy='128' r='110' fill='url(#g)' stroke='#7a4809' stroke-opacity='.35' stroke-width='6'/></svg>`,
+  peda:`<svg xmlns='http://www.w3.org/2000/svg' width='72' height='44' viewBox='0 0 256 200'><defs><linearGradient id='p' x1='0' x2='0' y1='0' y2='1'><stop offset='0%' stop-color='#FFC359'/><stop offset='100%' stop-color='#E39E2E'/></linearGradient></defs><ellipse cx='128' cy='100' rx='110' ry='78' fill='url(#p)' stroke='#7a4809' stroke-opacity='.35' stroke-width='6'/><ellipse cx='155' cy='85' rx='12' ry='18' fill='#2F7D31'/><ellipse cx='140' cy='95' rx='12' ry='6' fill='#F3E0B5'/><ellipse cx='168' cy='95' rx='12' ry='6' fill='#F3E0B5'/></svg>`,
+  barfi:`<svg xmlns='http://www.w3.org/2000/svg' width='72' height='44' viewBox='0 0 256 256'><defs><linearGradient id='b' x1='0' x2='0' y1='0' y2='1'><stop offset='0%' stop-color='#F5F4F2'/><stop offset='100%' stop-color='#DDDBD6'/></linearGradient></defs><rect x='28' y='28' width='200' height='200' rx='16' fill='#E7B44E' stroke='#7a4809' stroke-opacity='.35' stroke-width='6'/><rect x='36' y='36' width='184' height='120' fill='url(#b)'/></svg>`,
+  katli:`<svg xmlns='http://www.w3.org/2000/svg' width='72' height='44' viewBox='0 0 256 256'><defs><linearGradient id='k' x1='0' y1='0' x2='0' y2='1'><stop offset='0%' stop-color='#F4F2F0'/><stop offset='100%' stop-color='#D8D5D0'/></linearGradient></defs><g transform='translate(128,128) rotate(45)'><rect x='-90' y='-90' width='180' height='180' rx='14' fill='#E7B44E' stroke='#7a4809' stroke-opacity='.35' stroke-width='6'/><rect x='-80' y='-80' width='160' height='100' fill='url(#k)'/></g></svg>`
+};
+
+function imgFromSVG(s){ const i=new Image(); i.src='data:image/svg+xml;utf8,'+encodeURIComponent(s); return i }
+assets.laddoo=imgFromSVG(svg.laddoo); assets.peda=imgFromSVG(svg.peda); assets.barfi=imgFromSVG(svg.barfi); assets.katli=imgFromSVG(svg.katli);
+
+let running=false, ended=false, score=0, lives=3, secs=SECS, timer=null, raf=null; let state=null; const power={widenUntil:0, speedUntil:0};
+
+function init(){
+  const bricks=[]; const ox=(GAME_WIDTH-(COLS*BW+(COLS-1)*GAP))/2; const oy=90; const names=['peda','barfi','katli','barfi','peda'];
+  for(let r=0;r<ROWS;r++){ for(let c=0;c<COLS;c++){ const x=ox+c*(BW+GAP), y=oy+r*(BH+GAP); const name=names[r%names.length]; const special=Math.random()<0.06?['diya','genda','cracker'][Math.floor(Math.random()*3)]:null; bricks.push({x,y,w:BW,h:BH,name,special,alive:true}); }}
+  const paddle={x:(GAME_WIDTH-INIT_PADDLE_W)/2,y:GAME_HEIGHT-60,w:INIT_PADDLE_W,h:PADDLE_H};
+  const ball={x:GAME_WIDTH/2,y:GAME_HEIGHT/2+40,vx:5*(Math.random()>0.5?1:-1),vy:-6,r:BALL_R};
+  state={bricks,paddle,ball}; score=0; lives=3; secs=SECS; ended=false; running=true;
+}
+
+function start(){ if(running) return; init(); UI.welcome.style.display='none'; UI.end.style.display='none'; clearInterval(timer); timer=setInterval(()=>{ secs--; if(secs<=0){ clearInterval(timer); end(); } },1000); running=true; raf=requestAnimationFrame(loop); }
+function end(){ running=false; ended=true; cancelAnimationFrame(raf); clearInterval(timer); UI.end.style.display='grid'; UI.score.textContent=String(score); const t=tiers.find(t=>score>=t.min&&score<=t.max); const code=makeCode(t?t.tier:'BASE'); UI.label.textContent=t?t.label:'Thanks for playing!'; UI.coupon.textContent=code; UI.shop.href=shopHref(code); localStorage.setItem(key(), String(Number(localStorage.getItem(key())||0)+1)); render(); }
+
+function makeCode(tier){ const rand=Math.random().toString(36).slice(2,8).toUpperCase(); return `BSS-DIWALI-${tier}-${rand}` }
+function shopHref(code){ return `https://shop.yourstore.com/discount/${encodeURIComponent(code)}?redirect=/collections/diwali` }
+
+function loop(){
+  const {bricks,paddle,ball}=state; const now=performance.now(); const widen=now<power.widenUntil, speedUp=now<power.speedUntil; paddle.w= widen? INIT_PADDLE_W*1.5 : INIT_PADDLE_W*Math.max(0.5, 1-Math.floor(score/7)*0.1);
+  const mul=speedUp?1.6:1; ball.x+=ball.vx*mul; ball.y+=ball.vy*mul;
+  if(ball.x-ball.r<0){ball.x=ball.r; ball.vx*=-1} if(ball.x+ball.r>GAME_WIDTH){ball.x=GAME_WIDTH-ball.r; ball.vx*=-1} if(ball.y-ball.r<0){ball.y=ball.r; ball.vy*=-1}
+  if(ball.y+ball.r>=paddle.y && ball.y+ball.r<=paddle.y+paddle.h && ball.x>=paddle.x && ball.x<=paddle.x+paddle.w && ball.vy>0){ const hit=(ball.x-(paddle.x+paddle.w/2))/(paddle.w/2); const angle=hit*(Math.PI/3); const sp=Math.hypot(ball.vx,ball.vy)*1.03; ball.vx=sp*Math.sin(angle); ball.vy=-Math.abs(sp*Math.cos(angle)); }
+  for(const b of bricks){ if(!b.alive) continue; if(ball.x+ball.r>b.x && ball.x-ball.r<b.x+b.w && ball.y+ball.r>b.y && ball.y-ball.r<b.y+b.h){ ball.vy*=-1; b.alive=false; score++; if(b.special==='diya') power.widenUntil=performance.now()+5000; else if(b.special==='genda') power.speedUntil=performance.now()+5000; else if(b.special==='cracker'){ const rowY=b.y; let add=0; for(const bb of bricks){ if(bb.y===rowY && bb.alive){ bb.alive=false; add++; }} score+=add; } break; }}
+  if(ball.y-ball.r>GAME_HEIGHT){ lives--; if(lives<=0){ end(); } else { ball.x=paddle.x+paddle.w/2; ball.y=paddle.y-30; ball.vx=(Math.random()<0.5?-4:4); ball.vy=-6; }}
+  if(bricks.every(b=>!b.alive)) end();
+  render(); if(running) raf=requestAnimationFrame(loop);
+}
+
+function render(){
+  ctx.save(); ctx.clearRect(0,0,GAME_WIDTH,GAME_HEIGHT); ctx.fillStyle='#7B1426'; ctx.fillRect(0,0,GAME_WIDTH,GAME_HEIGHT);
+  for(let i=0;i<12;i++){ const x=40+i*70; ctx.beginPath(); ctx.arc(x,36,3,0,Math.PI*2); ctx.fillStyle=i%2?'#FFD36E':'#FFB84A'; ctx.fill(); }
+  for(let i=0;i<20;i++){ const x=20+i*45; ctx.beginPath(); ctx.arc(x,60+Math.sin(i/2)*3,6,0,Math.PI*2); ctx.fillStyle='#FF7B00'; ctx.fill(); }
+  const {bricks,paddle,ball}=state||{}; if(bricks){ for(const b of bricks){ if(!b.alive) continue; roundRect(b.x,b.y,b.w,b.h,8); ctx.save(); ctx.clip(); const img = assets[b.name] || assets.barfi; ctx.drawImage(img,b.x,b.y,b.w,b.h); ctx.restore(); if(b.special){ ctx.strokeStyle = b.special==='diya'?'#F5C542': b.special==='genda'?'#FF7B00':'#CC2A1F'; ctx.lineWidth=2; roundRect(b.x+2,b.y+2,b.w-4,b.h-4,6); ctx.stroke(); } }}
+  if(paddle){ roundRect(paddle.x,paddle.y,paddle.w,paddle.h,8); ctx.fillStyle='#C9B27C'; ctx.fill(); }
+  if(ball){ const img=assets.laddoo; ctx.drawImage(img, ball.x-14, ball.y-14, 28, 28); }
+  label(20,24,`Score: ${score}`); label(GAME_WIDTH/2-18,24,`${secs}s`); label(GAME_WIDTH-120,24,`Lives: ${lives}`);
+  ctx.restore();
+}
+
+function roundRect(x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+function label(x,y,t){ ctx.font='16px Inter, system-ui'; ctx.fillStyle='#FFE7B8'; ctx.fillText(t,x,y); }
+
+function moveFromClientX(clientX){ const rect=canvas.getBoundingClientRect(); const x=(clientX-rect.left)*(GAME_WIDTH/rect.width); const p=state?.paddle; if(!p) return; p.x=Math.min(GAME_WIDTH-p.w, Math.max(0, x-p.w/2)); }
+canvas.addEventListener('mousemove', e=> moveFromClientX(e.clientX));
+canvas.addEventListener('touchmove', e=> { if(!e.touches[0]) return; moveFromClientX(e.touches[0].clientX); }, {passive:true});
+window.addEventListener('keydown', e=>{ const p=state?.paddle; if(!p) return; const step=28; if(['ArrowLeft','a','A'].includes(e.key)) p.x=Math.max(0,p.x-step); if(['ArrowRight','d','D'].includes(e.key)) p.x=Math.min(GAME_WIDTH-p.w,p.x+step); });
+
+UI.start.onclick=start; UI.again.onclick=()=>{ UI.end.style.display='none'; start(); };
+UI.copy.onclick=()=> navigator.clipboard.writeText(UI.coupon.textContent||'');
+UI.plays.textContent='Plays today: '+(Number(localStorage.getItem(key())||0));
+render();
+</script>
+</body>
+</html>
